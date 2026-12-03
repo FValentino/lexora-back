@@ -92,11 +92,12 @@ export async function getModels(params: GetModelsParams) {
             INSERT INTO public.search_logs (
                 query,
                 results_count,
-                user_id
+                user_id,
+                filters
             )
-            VALUES ($1, $2, $3)
+            VALUES ($1, $2, $3, $4::jsonb)
             `,
-            [sql.loggedQuery, total, userId]
+            [sql.loggedQuery, total, userId, JSON.stringify(sql.loggedFilters)]
         );
     }
 

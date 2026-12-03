@@ -30,6 +30,8 @@ The flow is: create the skeleton, write `up()` and `down()`, run it on a develop
 
 `00000000000003_model_search_vector.ts` adds the stored Spanish `search_vector` column to models and replaces the expression index with a GIN index on that column. PostgreSQL keeps the vector current when searchable model fields change.
 
+`00000000000004_search_log_filters.ts` adds a JSONB `filters` column to no-results search logs. Its `down()` removes the column and its recorded filter data.
+
 Reverting is destructive by design. `migrate.ts` refuses `undo` in production and refuses it without `--confirm` (or `MIGRATION_UNDO_CONFIRM=true`), because the baseline `down()` drops every application table.
 
 ## Pooler and direct connections

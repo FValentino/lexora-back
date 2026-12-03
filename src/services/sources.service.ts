@@ -20,14 +20,14 @@ interface CreateSourceParams {
     jurisdictionId?: string | null;
     publishedAt?: string | null;
     notes?: string | null;
-    visibility?: string;
+    visibility?: "institution" | "private";
     userId: string;
     principal: Principal;
 }
 
 interface UpdateSourceParams {
     title?: string;
-    url?: string;
+    url?: string | null;
     type?: string;
 }
 
@@ -169,7 +169,7 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams,
         if (decision === "not_found") return null;
         if (decision === "forbidden") return { forbidden: true as const };
 
-        if (params.url !== undefined && params.url.trim() !== "") {
+        if (params.url) {
             const normalizedUrl = normalizeUrl(params.url);
 
             await manager.query(

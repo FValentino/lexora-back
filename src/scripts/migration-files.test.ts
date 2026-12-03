@@ -55,10 +55,11 @@ test("creating the same migration twice is rejected instead of overwriting", () 
     }
 });
 
-test("the repository migrations directory contains the baseline and ML-04 search migration", () => {
+test("the repository migrations directory contains the baseline and search migrations", () => {
     const files = listMigrationFiles(migrationsDirectory());
 
     assert.equal(files.includes("00000000000001_enable_uuid_extension.ts"), true);
     assert.equal(files.includes("00000000000002_baseline_schema.ts"), true);
     assert.equal(files.includes("00000000000003_model_search_vector.ts"), true);
+    assert.equal(files.includes("00000000000004_search_log_filters.ts"), true);
 });

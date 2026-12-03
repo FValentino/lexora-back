@@ -22,6 +22,8 @@ El registro de migraciones ya no es una lista fija: toma todos los archivos de `
 
 `00000000000003_model_search_vector.ts` agrega a modelos la columna almacenada `search_vector` en español y reemplaza el índice de expresión por un índice GIN sobre esa columna. PostgreSQL mantiene el vector actualizado cuando cambian los campos indexados.
 
+`00000000000004_search_log_filters.ts` agrega una columna JSONB `filters` a los registros de búsquedas sin resultados. Su `down()` elimina la columna y los filtros guardados.
+
 Revertir borra datos. El comando se niega en producción y sin confirmación explícita, porque el `down()` de la migración base elimina todas las tablas de la aplicación.
 
 ## Comandos

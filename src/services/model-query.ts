@@ -24,12 +24,20 @@ export interface ModelListSql {
     count: { text: string; values: unknown[] };
     list: { text: string; values: unknown[] };
     loggedQuery: string | undefined;
+    loggedFilters: Record<string, string>;
 }
 
 export function buildModelListSql(principal: Principal, filters: ModelListFilters): ModelListSql {
     const { page, limit, q, categoryId, jurisdictionId, reviewStatus, visibility, sort } = filters;
 
     const query = q?.trim();
+    const loggedFilters = {
+        ...(categoryId && { categoryId }),
+        ...(jurisdictionId && { jurisdictionId }),
+        ...(reviewStatus && { status: reviewStatus }),
+        ...(visibility && { visibility }),
+        ...(sort && { sort }),
+    };
     const offset = (page - 1) * limit;
     const visibilityFragment = buildVisibilityClause(principal, "m", 1);
 
@@ -125,6 +133,7 @@ export function buildModelListSql(principal: Principal, filters: ModelListFilter
         count: { text: countQuery, values },
         list: { text: listQuery, values: listValues },
         loggedQuery: query,
+        loggedFilters,
     };
 }
 

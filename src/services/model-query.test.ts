@@ -32,6 +32,8 @@ test("filters keep insertion order in placeholders and values", () => {
         reviewStatus: "revisado",
         jurisdictionId: "jurisdiction-id",
         categoryId: "category-id",
+        visibility: "private",
+        sort: "relevance",
         q: "contrato",
     });
 
@@ -48,6 +50,22 @@ test("filters keep insertion order in placeholders and values", () => {
     ]);
     assert.equal(sql.count.text.includes("m.search_vector @@ plainto_tsquery('spanish', $5)"), true);
     assert.equal(sql.list.text.includes("ts_rank(m.search_vector, plainto_tsquery('spanish', $5))"), true);
+    assert.deepEqual(sql.loggedFilters, {
+        categoryId: "category-id",
+        jurisdictionId: "jurisdiction-id",
+        status: "revisado",
+        visibility: "private",
+        sort: "relevance",
+    });
+});
+
+test("accented and unaccented queries use the same Spanish text-search configuration", () => {
+    const accented = buildModelListSql(member, { ...baseFilters, q: "acción" });
+    const unaccented = buildModelListSql(member, { ...baseFilters, q: "accion" });
+
+    assert.equal(accented.count.text, unaccented.count.text);
+    assert.deepEqual(accented.count.values, [member.userId, "acción"]);
+    assert.deepEqual(unaccented.count.values, [member.userId, "accion"]);
 });
 
 test("list values append limit and offset after filters", () => {
