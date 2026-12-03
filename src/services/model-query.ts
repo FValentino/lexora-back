@@ -76,16 +76,7 @@ export function buildModelListSql(principal: Principal, filters: ModelListFilter
 
     if (query) {
         values.push(query);
-
-        conditions.push(`
-            to_tsvector(
-                'spanish',
-                COALESCE(m.title, '') || ' ' ||
-                COALESCE(m.summary, '') || ' ' ||
-                COALESCE(m.purpose, '') || ' ' ||
-                COALESCE(m.content_md, '')
-            ) @@ plainto_tsquery('spanish', $${values.length})
-        `);
+        conditions.push(`m.search_vector @@ plainto_tsquery('spanish', $${values.length})`);
     }
 
     const whereClause = conditions.join(" AND ");
@@ -93,18 +84,7 @@ export function buildModelListSql(principal: Principal, filters: ModelListFilter
     let orderClause = "m.updated_at DESC";
 
     if (query && (!sort || sort === "relevance")) {
-        orderClause = `
-            ts_rank(
-                to_tsvector(
-                    'spanish',
-                    COALESCE(m.title, '') || ' ' ||
-                    COALESCE(m.summary, '') || ' ' ||
-                    COALESCE(m.purpose, '') || ' ' ||
-                    COALESCE(m.content_md, '')
-                ),
-                plainto_tsquery('spanish', $${values.length})
-            ) DESC
-        `;
+        orderClause = `ts_rank(m.search_vector, plainto_tsquery('spanish', $${values.length})) DESC`;
     } else if (sort === "createdAt") {
         orderClause = "m.created_at DESC";
     } else if (sort === "title") {

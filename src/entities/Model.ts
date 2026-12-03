@@ -1,4 +1,14 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from "typeorm";
+import {
+    Entity,
+    PrimaryGeneratedColumn,
+    Column,
+    CreateDateColumn,
+    UpdateDateColumn,
+    JoinColumn,
+    ManyToOne,
+} from "typeorm";
+import { Category } from "./Category.js";
+import { Jurisdiction } from "./Jurisdiction.js";
 
 @Entity({ name: "models", schema: "public" })
 export class Model {
@@ -32,14 +42,25 @@ export class Model {
     @Column({ name: "content_md", type: "text" })
     contentMd!: string;
 
+    @Column({ name: "search_vector", type: "tsvector", select: false, insert: false, update: false })
+    searchVector!: string;
+
     @Column({ type: "varchar", length: 20, default: "institution" })
     visibility!: "institution" | "private";
 
     @Column({ name: "category_id", type: "uuid", nullable: true })
     categoryId!: string | null;
 
+    @ManyToOne(() => Category, { nullable: true })
+    @JoinColumn({ name: "category_id" })
+    category!: Category | null;
+
     @Column({ name: "jurisdiction_id", type: "uuid", nullable: true })
     jurisdictionId!: string | null;
+
+    @ManyToOne(() => Jurisdiction, { nullable: true })
+    @JoinColumn({ name: "jurisdiction_id" })
+    jurisdiction!: Jurisdiction | null;
 
     @Column({
         type: "varchar",

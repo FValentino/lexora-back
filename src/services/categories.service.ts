@@ -1,6 +1,7 @@
 
 import { AppDataSource } from "../config/data-source.js";
 import { Category } from "../entities/Category.js";
+import { assertCategoryHierarchy, buildCategoryTree, categoryDepthWithParent } from "./category-tree.js";
 
 interface CreateCategoryData {
     name: string;
@@ -36,51 +37,13 @@ export async function getCategories(parentId?: string, tree: boolean = false) {
 }
 
 
-
-export function buildCategoryTree(categories: Category[], parentId: string | null = null): any[] {
-    return categories
-        .filter(category => category.parentId === parentId)
-        .map(category => ({
-            ...category,
-            children: buildCategoryTree(categories, category.id)
-        }));
-}
-
-
-
 export async function createCategory(data: CreateCategoryData) {
-    let depth = 1;
+    const hierarchy = await categoryRepository.find({
+        select: { id: true, parentId: true },
+    });
+    assertCategoryHierarchy(hierarchy);
 
-    if (data.parentId) {
-        const parent = await categoryRepository.findOneBy({
-            id: data.parentId
-        });
-
-        if (!parent) {
-            throw new Error("CATEGORY_PARENT_NOT_FOUND");
-        }
-
-        depth = 2;
-
-        let currentParent = parent;
-
-        while (currentParent.parentId) {
-            const nextParent = await categoryRepository.findOneBy({
-                id: currentParent.parentId
-            });
-
-            if (!nextParent) {
-                break;
-            }
-
-            currentParent = nextParent;
-            depth++;
-        }
-    }
-
-    if (depth > 3) {
-        throw new Error("MAX_DEPTH_EXCEEDED");
-    }
+    categoryDepthWithParent(data.parentId ?? null, hierarchy);
 
     try {
         const category = categoryRepository.create({

@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "test": "node --import tsx --test src/services/authorization.service.test.ts src/services/visibility.test.ts src/services/session.service.test.ts src/services/model-query.test.ts src/services/source-policy.test.ts src/services/pagination.test.ts src/services/user-policy.test.ts src/schemas/users.schema.test.ts src/scripts/migration-files.test.ts",
+    "test": "node --import tsx --test src/services/authorization.service.test.ts src/services/visibility.test.ts src/services/session.service.test.ts src/services/model-query.test.ts src/services/source-policy.test.ts src/services/pagination.test.ts src/services/user-policy.test.ts src/services/category-tree.test.ts src/schemas/users.schema.test.ts src/schemas/catalog.schema.test.ts src/scripts/migration-files.test.ts",
     "seed:users": "tsx src/scripts/seed-user.ts",
     "migration:create": "tsx src/scripts/create-migration.ts",
     "migration:run": "tsx src/scripts/migrate.ts run",

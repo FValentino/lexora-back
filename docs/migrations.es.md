@@ -20,6 +20,8 @@ Los archivos viejos de `supabase/migrations/*.sql` quedan como historia. No se e
 
 El registro de migraciones ya no es una lista fija: toma todos los archivos de `src/migrations`. Por eso un archivo generado con `pnpm migration:create` queda disponible para `pnpm migration:run` sin tocar otra lista. El flujo es crear, escribir `up()` y `down()`, aplicar en desarrollo y revertir una vez para comprobar que `down()` funciona. La prueba automática sin base verifica que el archivo generado aparece en el descubrimiento; no puede verificar el resultado en la base.
 
+`00000000000003_model_search_vector.ts` agrega a modelos la columna almacenada `search_vector` en español y reemplaza el índice de expresión por un índice GIN sobre esa columna. PostgreSQL mantiene el vector actualizado cuando cambian los campos indexados.
+
 Revertir borra datos. El comando se niega en producción y sin confirmación explícita, porque el `down()` de la migración base elimina todas las tablas de la aplicación.
 
 ## Comandos

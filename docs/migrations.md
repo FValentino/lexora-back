@@ -28,6 +28,8 @@ Always review the generated file before writing SQL. The generator only creates 
 
 The flow is: create the skeleton, write `up()` and `down()`, run it on a development database, then revert it once to prove `down()` works. The offline test suite asserts that a newly generated file appears in the discovery list; it cannot assert the database result without a live connection.
 
+`00000000000003_model_search_vector.ts` adds the stored Spanish `search_vector` column to models and replaces the expression index with a GIN index on that column. PostgreSQL keeps the vector current when searchable model fields change.
+
 Reverting is destructive by design. `migrate.ts` refuses `undo` in production and refuses it without `--confirm` (or `MIGRATION_UNDO_CONFIRM=true`), because the baseline `down()` drops every application table.
 
 ## Pooler and direct connections

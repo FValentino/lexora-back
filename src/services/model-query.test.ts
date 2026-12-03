@@ -46,6 +46,8 @@ test("filters keep insertion order in placeholders and values", () => {
         "category-id",
         "contrato",
     ]);
+    assert.equal(sql.count.text.includes("m.search_vector @@ plainto_tsquery('spanish', $5)"), true);
+    assert.equal(sql.list.text.includes("ts_rank(m.search_vector, plainto_tsquery('spanish', $5))"), true);
 });
 
 test("list values append limit and offset after filters", () => {

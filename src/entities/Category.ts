@@ -1,4 +1,12 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from "typeorm";
+import {
+    Entity,
+    PrimaryGeneratedColumn,
+    Column,
+    CreateDateColumn,
+    JoinColumn,
+    ManyToOne,
+    OneToMany,
+} from "typeorm";
 
 @Entity({ name: "categories", schema: "public" })
 export class Category {
@@ -7,6 +15,13 @@ export class Category {
 
     @Column({ name: "parent_id", type: "uuid", nullable: true })
     parentId!: string | null;
+
+    @ManyToOne(() => Category, (category) => category.children, { nullable: true })
+    @JoinColumn({ name: "parent_id" })
+    parent!: Category | null;
+
+    @OneToMany(() => Category, (category) => category.parent)
+    children!: Category[];
 
     @Column({ type: "varchar", length: 150 })
     name!: string;
