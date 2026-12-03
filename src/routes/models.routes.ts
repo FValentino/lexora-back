@@ -3,6 +3,8 @@ import { Router } from "express";
 import type { Router as ExpressRouter } from "express";
 
 import { authenticate } from "../middlewares/authenticate.js";
+import { validate } from "../middlewares/validate.js";
+import { updateModelSchema } from "../schemas/models.schema.js";
 
 import {
     getModelsController,
@@ -26,7 +28,7 @@ router.use(authenticate);
 router.get("/", getModelsController);
 router.get("/:modelId", getModelByIdController);
 router.post("/", createModelController);
-router.patch("/:modelId", updateModelController);
+router.patch("/:modelId", validate(updateModelSchema), updateModelController);
 router.patch("/:modelId/visibility", updateModelVisibilityController);
 router.patch("/:modelId/review", reviewModelController);
 

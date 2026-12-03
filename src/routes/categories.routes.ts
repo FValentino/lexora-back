@@ -3,6 +3,7 @@ import { Router } from "express";
 import type { Router as ExpressRouter } from "express";
 
 import { authenticate } from "../middlewares/authenticate.js";
+import { authorize } from "../middlewares/authorize.js";
 
 import {
     getCategoriesController,
@@ -15,7 +16,7 @@ const router: ExpressRouter = Router();
 router.use(authenticate);
 
 router.get("/", getCategoriesController);
-router.post("/", createCategoryController);
-router.patch("/:categoryId", updateCategoryController);
+router.post("/", authorize, createCategoryController);
+router.patch("/:categoryId", authorize, updateCategoryController);
 
 export default router;

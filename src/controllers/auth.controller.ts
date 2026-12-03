@@ -1,19 +1,20 @@
-import type { NextFunction, Request, Response} from "express";
-import { loginUser, getCurrentUser, changePassword } from "../services/auth.service.js";
+import type { NextFunction, Request, Response } from "express";
+import { env } from "../config/env.js";
+import { changePassword, getCurrentUser, invalidateSessions, loginUser } from "../services/auth.service.js";
+import { sessionCookieClearOptions, sessionCookieOptions, verifySession } from "../services/session.service.js";
+import { sendError } from "../utils/api-error.js";
+
+function isProduction(): boolean {
+    return env.NODE_ENV === "production";
+}
 
 export async function login(req: Request, res: Response) {
     try {
-        const { email, password} = req.body;
+        const { email, password } = req.body;
 
         const result = await loginUser({ email, password });
 
-        res.cookie("lexora_session", result.token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "lax",
-            maxAge: 24 * 60 * 60 * 1000,
-        })
-
+        res.cookie("lexora_session", result.token, sessionCookieOptions(isProduction()));
 
         return res.status(200).json({
             message: "Login exitoso",
@@ -22,26 +23,15 @@ export async function login(req: Request, res: Response) {
     }
     catch (error) {
         if (error instanceof Error && error.message === "Credenciales inválidas") {
-            return res.status(401).json({
-                error: {
-                    code: "INVALID_CREDENTIALS",
-                    message: "Invalid email or password",
-                }
-                
-            });
+            return sendError(res, 401, "INVALID_CREDENTIALS", "Invalid email or password");
         }
-        
+
         console.log(error);
 
-        return res.status(500).json({
-            error: {
-                code: "INTERNAL_SERVER_ERROR",
-                message: "Error interno del servidor"
-            }
-        });
-    } 
-    
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error interno del servidor");
+    }
 }
+
 export async function getMe(_req: Request, res: Response) {
     try {
         const userId = res.locals.userId;
@@ -49,40 +39,41 @@ export async function getMe(_req: Request, res: Response) {
 
         return res.status(200).json(user);
     } catch (error) {
-        return res.status(500).json({
-            error: {
-                code: "INTERNAL_SERVER_ERROR",
-                message: "Error interno del servidor"
-            }
-        });
+        if (error instanceof Error && error.message === "Usuario no encontrado") {
+            return sendError(res, 401, "UNAUTHORIZED", "La sesión ya no es válida");
+        }
+
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error interno del servidor");
     }
 }
 
-export function logout(_req: Request, res: Response) { //_req -> el _ indica que la variable no se utiliza
-    res.clearCookie("lexora_session", {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-    });
+export async function logout(req: Request, res: Response, next: NextFunction) {
+    try {
+        const token = req.cookies?.lexora_session;
+        const payload = typeof token === "string" ? verifySession(token, env.JWT_SECRET) : null;
 
-    return res.status(204).send();
+        if (payload) {
+            await invalidateSessions(payload.userId);
+        }
+
+        res.clearCookie("lexora_session", sessionCookieClearOptions(isProduction()));
+
+        return res.status(204).send();
+    } catch (error) {
+        next(error);
+    }
 }
 
 export async function changePasswordController(req: Request, res: Response, next: NextFunction) {
     try {
         const userId = res.locals.userId;
 
-        const result = await changePassword(userId, req.body);
+        await changePassword(userId, req.body);
 
         return res.status(204).send();
     } catch (error) {
         if (error instanceof Error && error.message === "La contraseña actual es incorrecta") {
-            return res.status(422).json({
-                error: {
-                    code: "INVALID_CURRENT_PASSWORD",
-                    message: "Current password is incorrect"
-                }
-            });
+            return sendError(res, 422, "INVALID_CURRENT_PASSWORD", "Current password is incorrect");
         }
 
         next(error);

@@ -1,19 +1,13 @@
-
 import { AppDataSource } from "../config/data-source.js";
 import { Model } from "../entities/Model.js";
-
-type Visibility = "institution" | "private";
-
-type ReviewStatus =
-    | "borrador"
-    | "pendiente_revision"
-    | "revisado"
-    | "requiere_actualizacion";
-
-type ModelSort = "relevance" | "updatedAt" | "createdAt" | "title";
+import type { Principal, Visibility } from "./authorization.service.js";
+import { canRead, canWrite } from "./authorization.service.js";
+import { buildModelListSql, sourceVisibilityForModel } from "./model-query.js";
+import type { ModelSort, ReviewStatus } from "./model-query.js";
 
 interface GetModelsParams {
     userId: string;
+    isPlatformAdmin: boolean;
     page: number;
     limit: number;
     q?: string;
@@ -55,106 +49,44 @@ interface UpdateModelData {
 
 const modelRepository = AppDataSource.getRepository(Model);
 
+function toPrincipal(userId: string, isPlatformAdmin: boolean): Principal {
+    return { userId, isPlatformAdmin };
+}
+
+function modelAccessResource(model: Model) {
+    return { visibility: model.visibility, ownerId: model.createdBy };
+}
+
+async function findWritableModel(modelId: string, principal: Principal): Promise<Model> {
+    const model = await modelRepository.findOneBy({ id: modelId });
+
+    if (!model) {
+        throw new Error("MODEL_NOT_FOUND");
+    }
+
+    const resource = modelAccessResource(model);
+
+    if (!canRead(principal, resource)) {
+        throw new Error("MODEL_NOT_FOUND");
+    }
+
+    if (!canWrite(principal, resource)) {
+        throw new Error("MODEL_FORBIDDEN");
+    }
+
+    return model;
+}
+
 export async function getModels(params: GetModelsParams) {
-    const { userId, page, limit, q, categoryId, jurisdictionId, reviewStatus, visibility, sort } = params;
+    const { userId, isPlatformAdmin, page, limit } = params;
+    const principal = toPrincipal(userId, isPlatformAdmin);
 
-    const query = q?.trim();
-    const offset = (page - 1) * limit;
+    const sql = buildModelListSql(principal, params);
 
-    const conditions: string[] = [
-        "(m.visibility = 'institution' OR m.created_by = $1)"
-    ];
-
-    const values: any[] = [userId];
-
-    if (visibility === "private") {
-        conditions.push("m.visibility = 'private'");
-        conditions.push("m.created_by = $1");
-    }
-
-    if (visibility === "institution") {
-        conditions.push("m.visibility = 'institution'");
-    }
-
-    if (reviewStatus) {
-        values.push(reviewStatus);
-        conditions.push(`m.status = $${values.length}`);
-    }
-
-    if (jurisdictionId) {
-        values.push(jurisdictionId);
-        conditions.push(`m.jurisdiction_id = $${values.length}`);
-    }
-
-    if (categoryId) {
-        values.push(categoryId);
-        conditions.push(`
-            m.category_id IN (
-                WITH RECURSIVE category_tree AS (
-                    SELECT id
-                    FROM public.categories
-                    WHERE id = $${values.length}
-
-                    UNION ALL
-
-                    SELECT c.id
-                    FROM public.categories c
-                    INNER JOIN category_tree ct ON c.parent_id = ct.id
-                )
-                SELECT id FROM category_tree
-            )
-        `);
-    }
-
-    if (query) {
-        values.push(query);
-
-        conditions.push(`
-            to_tsvector(
-                'spanish',
-                COALESCE(m.title, '') || ' ' ||
-                COALESCE(m.summary, '') || ' ' ||
-                COALESCE(m.purpose, '') || ' ' ||
-                COALESCE(m.content_md, '')
-            ) @@ plainto_tsquery('spanish', $${values.length})
-        `);
-    }
-
-    const whereClause = conditions.join(" AND ");
-
-    let orderClause = "m.updated_at DESC";
-
-    if (query && (!sort || sort === "relevance")) {
-        orderClause = `
-            ts_rank(
-                to_tsvector(
-                    'spanish',
-                    COALESCE(m.title, '') || ' ' ||
-                    COALESCE(m.summary, '') || ' ' ||
-                    COALESCE(m.purpose, '') || ' ' ||
-                    COALESCE(m.content_md, '')
-                ),
-                plainto_tsquery('spanish', $${values.length})
-            ) DESC
-        `;
-    } else if (sort === "createdAt") {
-        orderClause = "m.created_at DESC";
-    } else if (sort === "title") {
-        orderClause = "m.title ASC";
-    } else if (sort === "updatedAt") {
-        orderClause = "m.updated_at DESC";
-    }
-
-    const countQuery = `
-        SELECT COUNT(*)::int AS total
-        FROM public.models m
-        WHERE ${whereClause}
-    `;
-
-    const countResult = await AppDataSource.query(countQuery, values);
+    const countResult = await AppDataSource.query(sql.count.text, sql.count.values);
     const total = countResult[0].total;
 
-    if (query && total === 0) {
+    if (sql.loggedQuery && total === 0) {
         await AppDataSource.query(
             `
             INSERT INTO public.search_logs (
@@ -164,33 +96,11 @@ export async function getModels(params: GetModelsParams) {
             )
             VALUES ($1, $2, $3)
             `,
-            [query, total, userId]
+            [sql.loggedQuery, total, userId]
         );
     }
 
-    const listValues = [...values, limit, offset];
-
-    const listQuery = `
-        SELECT
-            m.id,
-            m.title,
-            m.slug,
-            m.summary,
-            m.visibility,
-            m.category_id,
-            m.jurisdiction_id,
-            m.status,
-            m.created_by,
-            m.created_at,
-            m.updated_at
-        FROM public.models m
-        WHERE ${whereClause}
-        ORDER BY ${orderClause}
-        LIMIT $${listValues.length - 1}
-        OFFSET $${listValues.length}
-    `;
-
-    const items = await AppDataSource.query(listQuery, listValues);
+    const items = await AppDataSource.query(sql.list.text, sql.list.values);
 
     return {
         items,
@@ -202,22 +112,14 @@ export async function getModels(params: GetModelsParams) {
 }
 
 export async function getModelById(modelId: string, userId: string, isPlatformAdmin: boolean) {
-    const model = await modelRepository
-        .createQueryBuilder("model")
-        .where("model.id = :modelId", { modelId })
-        .andWhere(
-            "(model.visibility = :visibility OR model.createdBy = :userId OR :isPlatformAdmin = true)",
-            {
-                visibility: "institution",
-                userId,
-                isPlatformAdmin
-            }
-        )
-        .getOne();
+    const principal = toPrincipal(userId, isPlatformAdmin);
+    const model = await modelRepository.findOneBy({ id: modelId });
 
-    if (!model) {
+    if (!model || !canRead(principal, modelAccessResource(model))) {
         throw new Error("MODEL_NOT_FOUND");
     }
+
+    const sourceVisibility = sourceVisibilityForModel(principal);
 
     const sources = await AppDataSource.query(
         `
@@ -237,9 +139,10 @@ export async function getModelById(modelId: string, userId: string, isPlatformAd
         FROM public.model_sources ms
         INNER JOIN public.sources s ON s.id = ms.source_id
         WHERE ms.model_id = $1
+          AND ${sourceVisibility.clause}
         ORDER BY ms.created_at DESC
         `,
-        [modelId]
+        [modelId, ...sourceVisibility.params]
     );
 
     return {
@@ -247,7 +150,6 @@ export async function getModelById(modelId: string, userId: string, isPlatformAd
         sources
     };
 }
-
 
 export async function createModel(data: CreateModelData, userId: string) {
     try {
@@ -272,15 +174,8 @@ export async function createModel(data: CreateModelData, userId: string) {
 }
 
 export async function updateModel(modelId: string, data: UpdateModelData, userId: string, isPlatformAdmin: boolean) {
-    const model = await modelRepository.findOneBy({ id: modelId });
-
-    if (!model) {
-        throw new Error("MODEL_NOT_FOUND");
-    }
-
-    if (model.createdBy !== userId && !isPlatformAdmin) {
-        throw new Error("MODEL_FORBIDDEN");
-    }
+    const principal = toPrincipal(userId, isPlatformAdmin);
+    const model = await findWritableModel(modelId, principal);
 
     try {
         modelRepository.merge(model, data);
@@ -299,15 +194,8 @@ export async function updateModel(modelId: string, data: UpdateModelData, userId
 }
 
 export async function updateModelVisibility(modelId: string, visibility: Visibility, userId: string, isPlatformAdmin: boolean) {
-    const model = await modelRepository.findOneBy({ id: modelId });
-
-    if (!model) {
-        throw new Error("MODEL_NOT_FOUND");
-    }
-
-    if (model.createdBy !== userId && !isPlatformAdmin) {
-        throw new Error("MODEL_FORBIDDEN");
-    }
+    const principal = toPrincipal(userId, isPlatformAdmin);
+    const model = await findWritableModel(modelId, principal);
 
     model.visibility = visibility;
 
@@ -315,15 +203,8 @@ export async function updateModelVisibility(modelId: string, visibility: Visibil
 }
 
 export async function reviewModel(modelId: string, reviewStatus: ReviewStatus, userId: string, isPlatformAdmin: boolean) {
-    const model = await modelRepository.findOneBy({ id: modelId });
-
-    if (!model) {
-        throw new Error("MODEL_NOT_FOUND");
-    }
-
-    if (model.createdBy !== userId && !isPlatformAdmin) {
-        throw new Error("MODEL_FORBIDDEN");
-    }
+    const principal = toPrincipal(userId, isPlatformAdmin);
+    const model = await findWritableModel(modelId, principal);
 
     model.status = reviewStatus;
 

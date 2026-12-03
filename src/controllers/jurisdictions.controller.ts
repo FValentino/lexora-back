@@ -1,6 +1,6 @@
-
 import type { Request, Response } from "express";
 import { getJurisdictions } from "../services/jurisdictions.service.js";
+import { sendError } from "../utils/api-error.js";
 
 
 
@@ -13,6 +13,6 @@ export async function getJurisdictionsController(req: Request, res: Response) {
         });
     } catch (error) {
         console.error("Error al obtener jurisdicciones:", error);
-        return res.status(500).json({ message: "Error al obtener las jurisdicciones" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener las jurisdicciones");
     }
 }

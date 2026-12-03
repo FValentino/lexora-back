@@ -7,6 +7,8 @@ import {
     updateModelVisibility,
     reviewModel
 } from "../services/models.service.js";
+import { parsePagination } from "../services/pagination.js";
+import { sendError } from "../utils/api-error.js";
 
 
 
@@ -14,11 +16,11 @@ export async function getModelsController(req: Request, res: Response) {
     try {
         const userId = res.locals.userId;
 
-        const page = Number(req.query.page) || 1;
-        const limit = Number(req.query.limit) || 10;
+        const { page, limit } = parsePagination(req.query);
 
         const result = await getModels({
             userId,
+            isPlatformAdmin: res.locals.isPlatformAdmin,
             page,
             limit,
             q: req.query.q as string,
@@ -32,7 +34,7 @@ export async function getModelsController(req: Request, res: Response) {
         return res.status(200).json(result);
     } catch (error) {
         console.error("Error al obtener modelos:", error);
-        return res.status(500).json({ message: "Error al obtener los modelos" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener los modelos");
     }
 }
 
@@ -45,7 +47,7 @@ export async function getModelByIdController(req: Request, res: Response) {
         const isPlatformAdmin = res.locals.isPlatformAdmin;
 
         if (typeof modelId !== "string") {
-            return res.status(400).json({ message: "ID de modelo inválido" });
+            return sendError(res, 400, "INVALID_MODEL_ID", "ID de modelo inválido");
         }
 
         const model = await getModelById(modelId, userId, isPlatformAdmin);
@@ -53,11 +55,11 @@ export async function getModelByIdController(req: Request, res: Response) {
         return res.status(200).json(model);
     } catch (error: any) {
         if (error.message === "MODEL_NOT_FOUND") {
-            return res.status(404).json({ message: "Modelo no encontrado" });
+            return sendError(res, 404, "MODEL_NOT_FOUND", "Modelo no encontrado");
         }
 
         console.error("Error al obtener el modelo:", error);
-        return res.status(500).json({ message: "Error al obtener el modelo" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener el modelo");
     }
 }
 
@@ -72,15 +74,15 @@ export async function createModelController(req: Request, res: Response) {
         return res.status(201).json(model);
     } catch (error: any) {
         if (error.message === "MODEL_SLUG_ALREADY_EXISTS") {
-            return res.status(409).json({ message: "Ya existe un modelo con ese slug" });
+            return sendError(res, 409, "MODEL_SLUG_ALREADY_EXISTS", "Ya existe un modelo con ese slug");
         }
 
         if (error.message === "MODEL_REFERENCE_NOT_FOUND") {
-            return res.status(422).json({ message: "La categoría o jurisdicción indicada no existe" });
+            return sendError(res, 422, "MODEL_REFERENCE_NOT_FOUND", "La categoría o jurisdicción indicada no existe");
         }
 
         console.error("Error al crear el modelo:", error);
-        return res.status(500).json({ message: "Error al crear el modelo" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al crear el modelo");
     }
 }
 
@@ -92,30 +94,30 @@ export async function updateModelController(req: Request, res: Response) {
         const userId = res.locals.userId;
         const isPlatformAdmin = res.locals.isPlatformAdmin;
         if (typeof modelId !== "string") {
-            return res.status(400).json({ message: "ID de modelo inválido" });
+            return sendError(res, 400, "INVALID_MODEL_ID", "ID de modelo inválido");
         }
         const model = await updateModel(modelId, req.body, userId, isPlatformAdmin);
 
         return res.status(200).json(model);
     } catch (error: any) {
         if (error.message === "MODEL_NOT_FOUND") {
-            return res.status(404).json({ message: "Modelo no encontrado" });
+            return sendError(res, 404, "MODEL_NOT_FOUND", "Modelo no encontrado");
         }
 
         if (error.message === "MODEL_FORBIDDEN") {
-            return res.status(403).json({ message: "No tenés permisos para editar este modelo" });
+            return sendError(res, 403, "MODEL_FORBIDDEN", "No tenés permisos para editar este modelo");
         }
 
         if (error.message === "MODEL_SLUG_ALREADY_EXISTS") {
-            return res.status(409).json({ message: "Ya existe un modelo con ese slug" });
+            return sendError(res, 409, "MODEL_SLUG_ALREADY_EXISTS", "Ya existe un modelo con ese slug");
         }
 
         if (error.message === "MODEL_REFERENCE_NOT_FOUND") {
-            return res.status(422).json({ message: "La categoría o jurisdicción indicada no existe" });
+            return sendError(res, 422, "MODEL_REFERENCE_NOT_FOUND", "La categoría o jurisdicción indicada no existe");
         }
 
         console.error("Error al editar el modelo:", error);
-        return res.status(500).json({ message: "Error al editar el modelo" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al editar el modelo");
     }
 }
 
@@ -130,7 +132,7 @@ export async function updateModelVisibilityController(req: Request, res: Respons
 
         if (typeof modelId !== "string") {
 
-            return res.status(400).json({ message: "ID de modelo inválido" });
+            return sendError(res, 400, "INVALID_MODEL_ID", "ID de modelo inválido");
 
         }
 
@@ -141,15 +143,15 @@ export async function updateModelVisibilityController(req: Request, res: Respons
         return res.status(200).json(model);
     } catch (error: any) {
         if (error.message === "MODEL_NOT_FOUND") {
-            return res.status(404).json({ message: "Modelo no encontrado" });
+            return sendError(res, 404, "MODEL_NOT_FOUND", "Modelo no encontrado");
         }
 
         if (error.message === "MODEL_FORBIDDEN") {
-            return res.status(403).json({ message: "No tenés permisos para cambiar la visibilidad" });
+            return sendError(res, 403, "MODEL_FORBIDDEN", "No tenés permisos para cambiar la visibilidad");
         }
 
         console.error("Error al cambiar la visibilidad:", error);
-        return res.status(500).json({ message: "Error al cambiar la visibilidad del modelo" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al cambiar la visibilidad del modelo");
     }
 }
 
@@ -164,8 +166,8 @@ export async function reviewModelController(req: Request, res: Response) {
 
         if (typeof modelId !== "string") {
 
-            return res.status(400).json({ message: "ID de modelo inválido" });
-            
+            return sendError(res, 400, "INVALID_MODEL_ID", "ID de modelo inválido");
+
         }
         const isPlatformAdmin = res.locals.isPlatformAdmin;
 
@@ -174,14 +176,14 @@ export async function reviewModelController(req: Request, res: Response) {
         return res.status(200).json(model);
     } catch (error: any) {
         if (error.message === "MODEL_NOT_FOUND") {
-            return res.status(404).json({ message: "Modelo no encontrado" });
+            return sendError(res, 404, "MODEL_NOT_FOUND", "Modelo no encontrado");
         }
 
         if (error.message === "MODEL_FORBIDDEN") {
-            return res.status(403).json({ message: "No tenés permisos para revisar este modelo" });
+            return sendError(res, 403, "MODEL_FORBIDDEN", "No tenés permisos para revisar este modelo");
         }
 
         console.error("Error al actualizar la revisión:", error);
-        return res.status(500).json({ message: "Error al actualizar el estado de revisión" });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al actualizar el estado de revisión");
     }
 }

@@ -1,4 +1,3 @@
-
 import type { RequestHandler } from "express";
 
 import {
@@ -8,20 +7,21 @@ import {
     updateSource,
     deleteSource
 } from "../services/sources.service.js";
+import { parsePagination } from "../services/pagination.js";
+import { sendError } from "../utils/api-error.js";
 
 export const listSources: RequestHandler = async (req, res) => {
     try {
-        const page = Number(req.query.page) || 1;
-        const limit = Number(req.query.limit) || 10;
+        const { page, limit } = parsePagination(req.query);
         const type = typeof req.query.type === "string" ? req.query.type : undefined;
         const q = typeof req.query.q === "string" ? req.query.q : undefined;
 
-        const result = await getSources({ page, limit, type, q });
+        const result = await getSources({ page, limit, type, q, principal: res.locals.principal });
 
         res.status(200).json({ data: result });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: "Error al obtener las fuentes" });
+        sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener las fuentes");
     }
 };
 
@@ -29,16 +29,13 @@ export const createSourceController: RequestHandler = async (req, res) => {
     try {
         const result = await createSource({
             ...req.body,
-            userId: res.locals.userId
+            userId: res.locals.userId,
+            principal: res.locals.principal
         });
 
         if ("exists" in result && result.exists) {
-            res.status(409).json({
-                error: {
-                    code: "SOURCE_EXISTS",
-                    message: "Ya existe una fuente con esa URL"
-                },
-                existing: result.source
+            sendError(res, 409, "SOURCE_EXISTS", "Ya existe una fuente con esa URL", {
+                existing: result.source,
             });
             return;
         }
@@ -46,44 +43,45 @@ export const createSourceController: RequestHandler = async (req, res) => {
         res.status(201).json({ data: result });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: "Error al crear la fuente" });
+        sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al crear la fuente");
     }
 };
 
 export const getSource: RequestHandler = async (req, res) => {
     try {
         const sourceId = req.params.sourceId as string;
-        const source = await getSourceById(sourceId);
+        const source = await getSourceById(sourceId, res.locals.principal);
 
         if (!source) {
-            res.status(404).json({ message: "Fuente no encontrada" });
+            sendError(res, 404, "SOURCE_NOT_FOUND", "Fuente no encontrada");
             return;
         }
 
         res.status(200).json({ data: source });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: "Error al obtener la fuente" });
+        sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener la fuente");
     }
 };
 
 export const editSource: RequestHandler = async (req, res) => {
     try {
         const sourceId = req.params.sourceId as string;
-        const source = await updateSource(sourceId, req.body);
+        const source = await updateSource(sourceId, req.body, res.locals.principal);
 
         if (!source) {
-            res.status(404).json({ message: "Fuente no encontrada" });
+            sendError(res, 404, "SOURCE_NOT_FOUND", "Fuente no encontrada");
+            return;
+        }
+
+        if ("forbidden" in source && source.forbidden) {
+            sendError(res, 403, "SOURCE_FORBIDDEN", "No tenés permisos para editar esta fuente");
             return;
         }
 
         if ("exists" in source && source.exists) {
-            res.status(409).json({
-                error: {
-                    code: "SOURCE_EXISTS",
-                    message: "Ya existe una fuente con esa URL"
-                },
-                existing: source.source
+            sendError(res, 409, "SOURCE_EXISTS", "Ya existe una fuente con esa URL", {
+                existing: source.source,
             });
             return;
         }
@@ -91,33 +89,33 @@ export const editSource: RequestHandler = async (req, res) => {
         res.status(200).json({ data: source });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: "Error al actualizar la fuente" });
+        sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al actualizar la fuente");
     }
 };
 
 export const removeSource: RequestHandler = async (req, res) => {
     try {
         const sourceId = req.params.sourceId as string;
-        const result = await deleteSource(sourceId);
+        const result = await deleteSource(sourceId, res.locals.principal);
 
-        if (result.inUse) {
-            res.status(409).json({
-                error: {
-                    code: "SOURCE_IN_USE",
-                    message: "La fuente está asociada a uno o más modelos"
-                }
-            });
+        if ("forbidden" in result && result.forbidden) {
+            sendError(res, 403, "SOURCE_FORBIDDEN", "No tenés permisos para eliminar esta fuente");
             return;
         }
 
-        if (!result.deleted) {
-            res.status(404).json({ message: "Fuente no encontrada" });
+        if ("inUse" in result && result.inUse) {
+            sendError(res, 409, "SOURCE_IN_USE", "La fuente está asociada a uno o más modelos");
+            return;
+        }
+
+        if (!("deleted" in result) || !result.deleted) {
+            sendError(res, 404, "SOURCE_NOT_FOUND", "Fuente no encontrada");
             return;
         }
 
         res.status(204).send();
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: "Error al eliminar la fuente" });
+        sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al eliminar la fuente");
     }
 };

@@ -1,46 +1,46 @@
 import type { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { env } from "../config/env.js";
+import { getSessionUser } from "../services/auth.service.js";
+import { sessionVersionMatches, verifySession } from "../services/session.service.js";
+import { sendError } from "../utils/api-error.js";
 
+function unauthorized(res: Response, code: string, message: string) {
+    return sendError(res, 401, code, message);
+}
 
-export const authenticate = (req: Request, res: Response, next: NextFunction) => {
+export const authenticate = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const token = req.cookies?.lexora_session;
 
         if (!token) {
-            return res.status(401).json({
-                error: {
-                    code: "UNAUTHORIZED",
-                    message: "No estás autenticado"
-                }
-            });
+            return unauthorized(res, "UNAUTHORIZED", "No estás autenticado");
         }
 
-        const payload = jwt.verify(token, process.env.JWT_SECRET!);
+        const payload = verifySession(token, env.JWT_SECRET);
 
-         if (
-            typeof payload === "string" ||
-            typeof payload.sub !== "string" ||
-            typeof payload.isPlatformAdmin !== "boolean"
-        ) {
-            return res.status(401).json({
-                error: {
-                    code: "INVALID_TOKEN",
-                    message: "Token inválido"
-                }
-            });
+        if (!payload) {
+            return unauthorized(res, "INVALID_TOKEN", "Token inválido o expirado");
         }
 
-        res.locals.userId = payload.sub;
-        res.locals.isPlatformAdmin = payload.isPlatformAdmin;
+        const user = await getSessionUser(payload.userId);
+
+        if (!user || !user.isActive) {
+            return unauthorized(res, "UNAUTHORIZED", "La sesión ya no es válida");
+        }
+
+        if (!sessionVersionMatches(payload.sessionVersion, user.sessionVersion)) {
+            return unauthorized(res, "SESSION_REVOKED", "La sesión fue revocada");
+        }
+
+        res.locals.userId = user.id;
+        res.locals.isPlatformAdmin = user.isPlatformAdmin;
+        res.locals.principal = {
+            userId: user.id,
+            isPlatformAdmin: user.isPlatformAdmin,
+        };
 
         next();
-    }
-    catch (error) {
-        return res.status(401).json({
-            error: {
-                code: "INVALID_TOKEN",
-                message: "Token inválido o expirado"
-            }
-        });
+    } catch (error) {
+        next(error);
     }
 };

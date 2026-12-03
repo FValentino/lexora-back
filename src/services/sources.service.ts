@@ -1,11 +1,15 @@
-
 import { AppDataSource } from "../config/data-source.js";
+import type { Principal } from "./authorization.service.js";
+import { buildVisibilityClause } from "./visibility.js";
+import { normalizeUrl, sourceColumns } from "./source-sql.js";
+import { decideSourceWrite, sourceIsReadable, visibleSourceMatches } from "./source-policy.js";
 
 interface GetSourcesParams {
     page: number;
     limit: number;
     type?: string | undefined;
     q?: string | undefined;
+    principal: Principal;
 }
 
 interface CreateSourceParams {
@@ -18,60 +22,22 @@ interface CreateSourceParams {
     notes?: string | null;
     visibility?: string;
     userId: string;
+    principal: Principal;
 }
 
 interface UpdateSourceParams {
     title?: string;
     url?: string;
     type?: string;
-    reference?: string;
-}
-
-function normalizeUrl(value: string): string {
-    const url = new URL(value.trim());
-
-    url.hash = "";
-
-    if (url.pathname.length > 1) {
-        url.pathname = url.pathname.replace(/\/+$/, "");
-    }
-
-    return url.toString();
-}
-
-async function findSourceByNormalizedUrl(url: string, excludeSourceId?: string) {
-    const sources = await AppDataSource.query(
-        `
-        SELECT
-            id, type, title, issuer, url,
-            jurisdiction_id AS "jurisdictionId",
-            published_at AS "publishedAt",
-            reviewed_at AS "reviewedAt",
-            notes, visibility,
-            created_by AS "createdBy",
-            created_at AS "createdAt"
-        FROM public.sources
-        WHERE url IS NOT NULL
-        AND ($1::uuid IS NULL OR id <> $1)
-        `,
-        [excludeSourceId ?? null]
-    );
-
-    return sources.find((source: { url: string }) => {
-        try {
-            return normalizeUrl(source.url) === url;
-        } catch {
-            return false;
-        }
-    }) ?? null;
 }
 
 export async function getSources(params: GetSourcesParams) {
-    const { page, limit, type, q } = params;
+    const { page, limit, type, q, principal } = params;
 
     const offset = (page - 1) * limit;
-    const conditions: string[] = [];
-    const values: any[] = [];
+    const visibility = buildVisibilityClause(principal, "s", 1);
+    const conditions: string[] = [visibility.sql];
+    const values: unknown[] = [...visibility.params];
 
     if (type) {
         values.push(type);
@@ -83,7 +49,7 @@ export async function getSources(params: GetSourcesParams) {
         conditions.push(`s.title ILIKE $${values.length}`);
     }
 
-    const whereClause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const whereClause = `WHERE ${conditions.join(" AND ")}`;
 
     const countResult = await AppDataSource.query(
         `SELECT COUNT(*)::int AS total FROM public.sources s ${whereClause}`,
@@ -95,14 +61,7 @@ export async function getSources(params: GetSourcesParams) {
 
     const items = await AppDataSource.query(
         `
-        SELECT
-            s.id, s.type, s.title, s.issuer, s.url,
-            s.jurisdiction_id AS "jurisdictionId",
-            s.published_at AS "publishedAt",
-            s.reviewed_at AS "reviewedAt",
-            s.notes, s.visibility,
-            s.created_by AS "createdBy",
-            s.created_at AS "createdAt"
+        SELECT ${sourceColumns("s")}
         FROM public.sources s
         ${whereClause}
         ORDER BY s.created_at DESC
@@ -124,7 +83,7 @@ export async function getSources(params: GetSourcesParams) {
 export async function createSource(params: CreateSourceParams) {
     const {
         type, title, issuer, url, jurisdictionId,
-        publishedAt, notes, visibility = "institution", userId
+        publishedAt, notes, visibility = "institution", userId, principal
     } = params;
 
     const normalizedUrl = url ? normalizeUrl(url) : null;
@@ -136,28 +95,21 @@ export async function createSource(params: CreateSourceParams) {
                 [normalizedUrl]
             );
 
-            const existingSources = await manager.query(
+            const visible = buildVisibilityClause(principal, "s", 1);
+
+            const existingSources: Array<{ url: string | null; visibility: string; createdBy: string }> = await manager.query(
                 `
-                SELECT
-                    id, type, title, issuer, url,
-                    jurisdiction_id AS "jurisdictionId",
-                    published_at AS "publishedAt",
-                    reviewed_at AS "reviewedAt",
-                    notes, visibility,
-                    created_by AS "createdBy",
-                    created_at AS "createdAt"
-                FROM public.sources
-                WHERE url IS NOT NULL
-                `
+                SELECT ${sourceColumns("s")}
+                FROM public.sources s
+                WHERE s.url IS NOT NULL
+                  AND ${visible.sql}
+                `,
+                visible.params
             );
 
-            const existing = existingSources.find((source: { url: string }) => {
-                try {
-                    return normalizeUrl(source.url) === normalizedUrl;
-                } catch {
-                    return false;
-                }
-            });
+            const existing = existingSources.find((source) =>
+                visibleSourceMatches(principal, source, normalizedUrl)
+            );
 
             if (existing) {
                 return { exists: true as const, source: existing };
@@ -171,14 +123,7 @@ export async function createSource(params: CreateSourceParams) {
                 published_at, notes, visibility, created_by
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            RETURNING
-                id, type, title, issuer, url,
-                jurisdiction_id AS "jurisdictionId",
-                published_at AS "publishedAt",
-                reviewed_at AS "reviewedAt",
-                notes, visibility,
-                created_by AS "createdBy",
-                created_at AS "createdAt"
+            RETURNING ${sourceColumns()}
             `,
             [
                 type, title, issuer ?? null, url ?? null,
@@ -191,34 +136,38 @@ export async function createSource(params: CreateSourceParams) {
     });
 }
 
-export async function getSourceById(sourceId: string) {
+export async function getSourceById(sourceId: string, principal: Principal) {
     const result = await AppDataSource.query(
         `
-        SELECT
-            id, type, title, issuer, url,
-            jurisdiction_id AS "jurisdictionId",
-            published_at AS "publishedAt",
-            reviewed_at AS "reviewedAt",
-            notes, visibility,
-            created_by AS "createdBy",
-            created_at AS "createdAt"
+        SELECT ${sourceColumns()}
         FROM public.sources
         WHERE id = $1
         `,
         [sourceId]
     );
 
-    return result[0] ?? null;
+    const source = result[0];
+
+    if (!source || !sourceIsReadable(principal, source)) {
+        return null;
+    }
+
+    return source;
 }
 
-export async function updateSource(sourceId: string, params: UpdateSourceParams) {
+export async function updateSource(sourceId: string, params: UpdateSourceParams, principal: Principal) {
     return AppDataSource.transaction(async (manager) => {
         const current = await manager.query(
-            `SELECT id FROM public.sources WHERE id = $1`,
+            `SELECT id, visibility, created_by AS "createdBy", url FROM public.sources WHERE id = $1`,
             [sourceId]
         );
 
         if (current.length === 0) return null;
+
+        const decision = decideSourceWrite(principal, current[0]);
+
+        if (decision === "not_found") return null;
+        if (decision === "forbidden") return { forbidden: true as const };
 
         if (params.url !== undefined && params.url.trim() !== "") {
             const normalizedUrl = normalizeUrl(params.url);
@@ -228,29 +177,22 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams)
                 [normalizedUrl]
             );
 
-            const existingSources = await manager.query(
+            const visible = buildVisibilityClause(principal, "s", 2);
+
+            const existingSources: Array<{ url: string | null; visibility: string; createdBy: string }> = await manager.query(
                 `
-                SELECT
-                    id, type, title, issuer, url,
-                    jurisdiction_id AS "jurisdictionId",
-                    published_at AS "publishedAt",
-                    reviewed_at AS "reviewedAt",
-                    notes, visibility,
-                    created_by AS "createdBy",
-                    created_at AS "createdAt"
-                FROM public.sources
-                WHERE url IS NOT NULL AND id <> $1
+                SELECT ${sourceColumns("s")}
+                FROM public.sources s
+                WHERE s.url IS NOT NULL
+                  AND s.id <> $1
+                  AND ${visible.sql}
                 `,
-                [sourceId]
+                [sourceId, ...visible.params]
             );
 
-            const existing = existingSources.find((source: { url: string }) => {
-                try {
-                    return normalizeUrl(source.url) === normalizedUrl;
-                } catch {
-                    return false;
-                }
-            });
+            const existing = existingSources.find((source) =>
+                visibleSourceMatches(principal, source, normalizedUrl)
+            );
 
             if (existing) {
                 return { exists: true as const, source: existing };
@@ -258,7 +200,7 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams)
         }
 
         const fields: string[] = [];
-        const values: any[] = [sourceId];
+        const values: unknown[] = [sourceId];
 
         if (params.title !== undefined) {
             values.push(params.title);
@@ -275,9 +217,8 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams)
             fields.push(`type = $${values.length}`);
         }
 
-
         if (fields.length === 0) {
-            return getSourceById(sourceId);
+            return getSourceById(sourceId, principal);
         }
 
         const result = await manager.query(
@@ -285,14 +226,7 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams)
             UPDATE public.sources
             SET ${fields.join(", ")}
             WHERE id = $1
-            RETURNING
-                id, type, title, issuer, url,
-                jurisdiction_id AS "jurisdictionId",
-                published_at AS "publishedAt",
-                reviewed_at AS "reviewedAt",
-                notes, visibility,
-                created_by AS "createdBy",
-                created_at AS "createdAt"
+            RETURNING ${sourceColumns()}
             `,
             values
         );
@@ -301,8 +235,21 @@ export async function updateSource(sourceId: string, params: UpdateSourceParams)
     });
 }
 
+export async function deleteSource(sourceId: string, principal: Principal) {
+    const current = await AppDataSource.query(
+        `SELECT id, visibility, created_by AS "createdBy", url FROM public.sources WHERE id = $1`,
+        [sourceId]
+    );
 
-export async function deleteSource(sourceId: string) {
+    if (current.length === 0) {
+        return { deleted: false };
+    }
+
+    const decision = decideSourceWrite(principal, current[0]);
+
+    if (decision === "not_found") return { deleted: false };
+    if (decision === "forbidden") return { forbidden: true as const };
+
     const associations = await AppDataSource.query(
         `
         SELECT 1

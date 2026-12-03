@@ -20,6 +20,12 @@ export class User {
     @Column({ name: "is_active", type: "boolean", default: true })
     isActive!: boolean;
 
+    @Column({ name: "jurisdiction_id", type: "uuid", nullable: true })
+    jurisdictionId!: string | null;
+
+    @Column({ name: "session_version", type: "int", default: 0 })
+    sessionVersion!: number;
+
     @CreateDateColumn({ name: "created_at", type: "timestamptz", default: () => "now()" })
     createdAt!: Date;
 }

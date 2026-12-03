@@ -2,11 +2,14 @@ import bcrypt from "bcrypt";
 import { AppDataSource } from "../config/data-source.js";
 import { User } from "../entities/User.js";
 import { ILike } from "typeorm";
+import { canDeactivateUser } from "./user-policy.js";
 
 interface CreateUserData {
     full_name: string;
     email: string;
     password: string;
+    role?: "user" | "admin";
+    jurisdictionId?: string | null;
 }
 
 interface GetUsersParams {
@@ -18,8 +21,18 @@ interface GetUsersParams {
 
 const userRepository = AppDataSource.getRepository(User);
 
+function toUserResponse(user: User) {
+    return {
+        id: user.id,
+        full_name: user.fullName,
+        email: user.email,
+        is_platform_admin: user.isPlatformAdmin,
+        is_active: user.isActive,
+    };
+}
+
 export async function createUser(data: CreateUserData) {
-    const { full_name, email, password } = data;
+    const { full_name, email, password, role = "user", jurisdictionId } = data;
     const passwordHash = await bcrypt.hash(password, 12);
 
     try {
@@ -27,19 +40,16 @@ export async function createUser(data: CreateUserData) {
             fullName: full_name,
             email: email.toLowerCase(),
             passwordHash,
-            isPlatformAdmin: false,
-            isActive: true
+            isPlatformAdmin: role === "admin",
+            isActive: true,
+            jurisdictionId: jurisdictionId ?? null,
         });
 
         const savedUser = await userRepository.save(user);
 
         return {
-            id: savedUser.id,
-            full_name: savedUser.fullName,
-            email: savedUser.email,
-            is_platform_admin: savedUser.isPlatformAdmin,
-            is_active: savedUser.isActive,
-            created_at: savedUser.createdAt
+            ...toUserResponse(savedUser),
+            created_at: savedUser.createdAt,
         };
     } catch (error: any) {
         if (error.driverError?.code === "23505") {
@@ -50,21 +60,37 @@ export async function createUser(data: CreateUserData) {
 }
 
 export async function activateUser(userId: string) {
-    const result = await userRepository.update(userId, { isActive: true });
+    return updateUserStatus(userId, true);
+}
 
-    if (result.affected === 0) {
+export async function deactivateUser(userId: string, actorId: string) {
+    return updateUserStatus(userId, false, actorId);
+}
+
+export async function updateUserStatus(userId: string, isActive: boolean, actorId?: string) {
+    if (!isActive && (!actorId || !canDeactivateUser(actorId, userId))) {
+        throw new Error("CANNOT_DEACTIVATE_SELF");
+    }
+
+    const update = userRepository
+        .createQueryBuilder()
+        .update(User)
+        .set(isActive
+            ? { isActive: true }
+            : {
+                isActive: false,
+                sessionVersion: () => "session_version + 1",
+            })
+        .where("id = :userId", { userId });
+    const result = await update.execute();
+
+    if (!result.affected) {
         throw new Error("Usuario no encontrado");
     }
 
     const user = await userRepository.findOneBy({ id: userId });
 
-    return {
-        id: user!.id,
-        full_name: user!.fullName,
-        email: user!.email,
-        is_platform_admin: user!.isPlatformAdmin,
-        is_active: user!.isActive
-    };
+    return toUserResponse(user!);
 }
 
 export async function getUsers({ page, limit, search, active }: GetUsersParams) {

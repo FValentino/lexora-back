@@ -1,11 +1,12 @@
-import { env } from "./env.js";
 import { Pool } from "pg";
+import { buildPostgresOptions } from "./postgres.js";
 
-if (!env.DATABASE_URL) {
-  throw new Error("Falta configurar DATABASE_URL");
-}
+const options = buildPostgresOptions();
 
 export const pool = new Pool({
-  connectionString: env.DATABASE_URL,
-  max: 10,
+    connectionString: options.url,
+    ssl: options.ssl,
+    max: options.max,
+    connectionTimeoutMillis: options.connectionTimeoutMillis,
+    idleTimeoutMillis: options.idleTimeoutMillis,
 });

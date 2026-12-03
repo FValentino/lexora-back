@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
-import { getUsers, createUser, activateUser } from "../services/users.service.js";
+import { getUsers, createUser, activateUser, deactivateUser, updateUserStatus } from "../services/users.service.js";
+import { sendError } from "../utils/api-error.js";
 
 export async function listUsers(req: Request, res: Response) {
     try {
@@ -17,9 +18,7 @@ export async function listUsers(req: Request, res: Response) {
     } catch (error) {
         console.error(error);
 
-        return res.status(500).json({
-            message: "Error al obtener los usuarios"
-        });
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al obtener los usuarios");
     }
 }
 
@@ -34,16 +33,42 @@ export async function registerUser(req: Request, res: Response) {
 
     } catch (error) {
         if (error instanceof Error && error.message === "El email ya está registrado") {
-            return res.status(409).json({
-                message: error.message
-            });
+            return sendError(res, 409, "EMAIL_ALREADY_REGISTERED", error.message);
         }
 
         console.error(error);
 
-        return res.status(500).json({
-            message: "Error al crear el usuario"
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al crear el usuario");
+    }
+}
+
+export async function disableUser(req: Request, res: Response) {
+    try {
+        const { id } = req.params;
+
+        if (typeof id !== "string") {
+            return sendError(res, 400, "INVALID_USER_ID", "ID de usuario inválido");
+        }
+
+        const user = await deactivateUser(id, res.locals.userId);
+
+        return res.status(200).json({
+            message: "Usuario desactivado correctamente",
+            user
         });
+
+    } catch (error) {
+        if (error instanceof Error && error.message === "CANNOT_DEACTIVATE_SELF") {
+            return sendError(res, 422, "CANNOT_DEACTIVATE_SELF", "You cannot deactivate your own account");
+        }
+
+        if (error instanceof Error && error.message === "Usuario no encontrado") {
+            return sendError(res, 404, "USER_NOT_FOUND", error.message);
+        }
+
+        console.error(error);
+
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al desactivar el usuario");
     }
 }
 
@@ -52,9 +77,7 @@ export async function enableUser(req: Request, res: Response) {
         const { id } = req.params;
 
         if (typeof id !== "string") {
-            return res.status(400).json({
-                message: "ID de usuario inválido"
-            });
+            return sendError(res, 400, "INVALID_USER_ID", "ID de usuario inválido");
         }
 
         const user = await activateUser(id);
@@ -66,15 +89,42 @@ export async function enableUser(req: Request, res: Response) {
 
     } catch (error) {
         if (error instanceof Error && error.message === "Usuario no encontrado") {
-            return res.status(404).json({
-                message: error.message
-            });
+            return sendError(res, 404, "USER_NOT_FOUND", error.message);
         }
 
         console.error(error);
 
-        return res.status(500).json({
-            message: "Error al activar el usuario"
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al activar el usuario");
+    }
+}
+
+export async function updateUserStatusController(req: Request, res: Response) {
+    try {
+        const { id } = req.params;
+
+        if (typeof id !== "string") {
+            return sendError(res, 400, "INVALID_USER_ID", "ID de usuario inválido");
+        }
+
+        const user = await updateUserStatus(id, req.body.is_active, res.locals.userId);
+
+        return res.status(200).json({
+            message: req.body.is_active
+                ? "Usuario activado correctamente"
+                : "Usuario desactivado correctamente",
+            user
         });
+    } catch (error) {
+        if (error instanceof Error && error.message === "CANNOT_DEACTIVATE_SELF") {
+            return sendError(res, 422, "CANNOT_DEACTIVATE_SELF", "You cannot deactivate your own account");
+        }
+
+        if (error instanceof Error && error.message === "Usuario no encontrado") {
+            return sendError(res, 404, "USER_NOT_FOUND", error.message);
+        }
+
+        console.error(error);
+
+        return sendError(res, 500, "INTERNAL_SERVER_ERROR", "Error al actualizar el estado del usuario");
     }
 }
